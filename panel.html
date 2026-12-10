@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="tr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kafe Paneli</title><link rel="stylesheet" href="base.css"><link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0e6a5b">
+<style>
+.wrap{max-width:1000px;margin:0 auto;padding:12px}
+.top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;position:sticky;top:0;background:var(--bg);padding:8px 0;border-bottom:1px solid var(--ln);z-index:5}
+.top b{flex:1;min-width:120px}
+.tab{border:1px solid var(--ln);background:var(--card);padding:8px 14px;border-radius:999px}
+.tab.on{background:var(--ac);color:var(--acx);border-color:var(--ac)}
+.tk{background:var(--card);border:1.5px dashed var(--tx);border-radius:4px;padding:10px 12px;margin-bottom:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+.tk h4{margin:0 0 4px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.tk ul{margin:6px 0;padding-left:0;list-style:none}.tk li{margin-bottom:4px}
+.tk .btn{font-family:system-ui,sans-serif}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.login{max-width:380px;margin:12vh auto;background:var(--card);border:1px solid var(--ln);border-radius:22px;padding:20px}
+.qrg{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+.qrc{background:#fff;color:#000;border:1px solid var(--ln);border-radius:12px;padding:10px;text-align:center;break-inside:avoid}
+.qrc img{width:100%;max-width:200px}.qrc b{font-size:22px;display:block}
+.qrc small{color:#555;word-break:break-all;font-size:10px}
+@media print{.top,.noprint,#toast{display:none!important}body{background:#fff}}
+</style></head><body>
+<div class="wrap" id="app"></div><div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<script src="config.js"></script>
+<script>
+const sb=supabase.createClient(CFG.url,CFG.key);
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ST=['Alındı','Hazırlanıyor','Hazır','Teslim edildi'];
+const NEXT=['Hazırlamaya başla','Hazır'];
+let user=null,cafe=null,orders=[],tables=[],tab='bar',seen=null,qrBase=location.origin+location.pathname.replace(/\/[^\/]*$/,''),qrImgs={},loginErr='';
+function toast(m){const t=document.getElementById('toast');t.innerHTML='<div class="toast">'+esc(m)+'</div>';clearTimeout(toast.h);toast.h=setTimeout(()=>t.innerHTML='',3000)}
+function beep(n){try{const c=beep.c||(beep.c=new(window.AudioContext||window.webkitAudioContext)());[0,1].slice(0,n||2).forEach(k=>{const o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.frequency.value=k?1040:880;g.gain.value=.25;o.start(c.currentTime+k*.3);o.stop(c.currentTime+k*.3+.22)})}catch(e){}}
+const it=o=>(o.order_items||[]).map(i=>i.qty+'× '+esc(i.name)).join(', ');
+const pay=o=>o.paid?'✔ Ödendi':'○ Masada ödenecek';
+function ticket(o){
+  return '<div class="tk"><h4><span>Masa '+o.cafe_tables.number+' – '+esc(o.person)+'</span><span>#'+o.id+'</span></h4><ul>'+(o.order_items||[]).map(i=>'<li>'+i.qty+'× '+esc(i.name)+'</li>').join('')+'</ul><div>'+pay(o)+'</div><span class="st s'+Math.min(o.status,2)+'">'+ST[o.status]+'</span><div>'+(!o.paid?'<button class="btn sm alt" data-a="paid" data-v="'+o.id+'">Ödendi</button>':'')+'<button class="btn sm" data-a="adv" data-v="'+o.id+'">'+NEXT[o.status]+'</button></div></div>'}
+function queue(d){const L=orders.filter(o=>o.dest===d&&o.status<2);return '<h2>'+(d==='bar'?'Bar':'Mutfak')+' ('+L.length+')</h2>'+(L.length?'<div class="grid">'+L.map(ticket).join('')+'</div>':'<div class="empty">Bekleyen sipariş yok.</div>')}
+function waiter(){
+  const R=orders.filter(o=>o.status===2),tbs=[...new Set(R.map(o=>o.table_id))];
+  const ready=tbs.length?'<div class="grid">'+tbs.map(tid=>{const L=R.filter(o=>o.table_id===tid);return '<div class="tk"><h4><span>Masa '+L[0].cafe_tables.number+'</span><span>'+L.length+' sipariş hazır</span></h4><ul>'+L.map(o=>'<li><b>'+esc(o.person)+'</b> ('+(o.dest==='bar'?'Bar':'Mutfak')+'): '+it(o)+'<br>'+pay(o)+(!o.paid?' <button class="btn sm alt" data-a="paid" data-v="'+o.id+'">Ödendi</button>':'')+'</li>').join('')+'</ul><button class="btn sm" data-a="serve" data-v="'+tid+'">Hepsini masaya bıraktım</button></div>'}).join('')+'</div>':'<div class="empty">Servise hazır sipariş yok.</div>';
+  const P=orders.filter(o=>o.status<2),D=orders.filter(o=>o.status===3).slice(0,8);
+  const ln=o=>'<div class="tk">Masa '+o.cafe_tables.number+' – '+esc(o.person)+': '+it(o)+' <span class="st s'+Math.min(o.status,2)+'">'+ST[o.status]+'</span> '+pay(o)+(!o.paid?' <button class="btn sm alt" data-a="paid" data-v="'+o.id+'">Ödendi</button>':'')+'</div>';
+  return '<h2>Servise hazır ('+R.length+')</h2>'+ready+'<h3>Hazırlanıyor ('+P.length+')</h3>'+(P.length?P.map(ln).join(''):'<div class="empty">Yok.</div>')+'<h3>Son teslim edilenler</h3>'+(D.length?D.map(ln).join(''):'<div class="empty">Henüz yok.</div>')}
+function qr(){
+  return '<h2>Masa QR kodları</h2><div class="noprint"><p>Site adresin (alan adın ya da vercel adresin):</p><input type="text" id="qb" value="'+esc(qrBase)+'"><button class="btn sm" data-a="qrb">Güncelle</button><button class="btn sm alt" onclick="window.print()">Yazdır</button></div><div class="qrg">'+tables.map(t=>'<div class="qrc"><b>Masa '+t.number+'</b>'+(qrImgs[t.id]?'<img alt="QR Masa '+t.number+'" src="'+qrImgs[t.id]+'">':'')+'<small>'+esc(qrBase+'/?t='+t.token)+'</small></div>').join('')+'</div>'}
+async function makeQr(){qrImgs={};for(const t of tables){qrImgs[t.id]=await QRCode.toDataURL(qrBase+'/?t='+t.token,{margin:1,width:300})}render()}
+function view(){
+  if(!user)return '<form class="login" id="lf"><h2>Kafe paneli</h2><input type="email" id="em" placeholder="E-posta" autocomplete="username"><input type="password" id="pw" placeholder="Şifre" autocomplete="current-password"><button class="btn" type="submit">Giriş yap</button>'+(loginErr?'<p style="color:#c0392b">'+esc(loginErr)+'</p>':'')+'</form>';
+  if(!cafe)return '<div class="login"><h2>Yetki yok</h2><p>Bu hesap hiçbir kafeye bağlı değil.</p><button class="btn alt" data-a="out">Çıkış</button></div>';
+  const nb=orders.filter(o=>o.dest==='bar'&&o.status<2).length,nm=orders.filter(o=>o.dest==='mutfak'&&o.status<2).length,nr=orders.filter(o=>o.status===2).length;
+  const T=(k,l)=>'<button class="tab '+(tab===k?'on':'')+'" data-a="tab" data-v="'+k+'">'+l+'</button>';
+  return '<div class="top"><b>'+esc(cafe.name)+'</b>'+T('bar','Bar'+(nb?' ('+nb+')':''))+T('mutfak','Mutfak'+(nm?' ('+nm+')':''))+T('garson','Garson'+(nr?' ('+nr+')':''))+T('qr','QR')+'<button class="tab" data-a="out">Çıkış</button></div>'+
+    (tab==='garson'?waiter():tab==='qr'?qr():queue(tab));
+}
+function render(){const a=document.activeElement;if(a&&(a.id==='qb'||a.id==='em'||a.id==='pw'))return;document.getElementById('app').innerHTML=view()}
+async function fetchOrders(){
+  if(!cafe)return;
+  const {data,error}=await sb.from('orders').select('*, cafe_tables(number), order_items(name,qty)').gte('created_at',new Date(Date.now()-12*3600e3).toISOString()).order('id',{ascending:false});
+  if(error){toast('Siparişler alınamadı');return}
+  const fresh=data.filter(o=>o.status===0).map(o=>o.id);
+  if(seen&&fresh.some(id=>!seen.has(id)))beep();
+  seen=new Set(data.map(o=>o.id));orders=data;render();
+}
+let rt;
+async function start(){
+  const {data:{session}}=await sb.auth.getSession();user=session?session.user:null;
+  if(user){
+    const {data}=await sb.from('cafe_staff').select('cafes(id,slug,name)').limit(1);
+    cafe=data&&data[0]?data[0].cafes:null;
+    if(cafe){
+      const r=await sb.from('cafe_tables').select('*').eq('cafe_id',cafe.id).order('number');tables=r.data||[];
+      await fetchOrders();
+      sb.channel('o').on('postgres_changes',{event:'*',schema:'public',table:'orders'},()=>{clearTimeout(rt);rt=setTimeout(fetchOrders,400)})
+        .on('postgres_changes',{event:'INSERT',schema:'public',table:'order_items'},()=>{clearTimeout(rt);rt=setTimeout(fetchOrders,600)}).subscribe();
+      setInterval(()=>{if(!document.hidden)fetchOrders()},10000);
+    }
+  }
+  render();
+}
+document.addEventListener('submit',async e=>{
+  if(e.target.id!=='lf')return;e.preventDefault();
+  const {error}=await sb.auth.signInWithPassword({email:document.getElementById('em').value.trim(),password:document.getElementById('pw').value});
+  if(error){loginErr='E-posta ya da şifre hatalı.';render();return}
+  beep(1);location.reload();
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
+  if(a==='tab'){tab=v;if(v==='qr'&&!Object.keys(qrImgs).length)makeQr()}
+  else if(a==='out'){await sb.auth.signOut();location.reload();return}
+  else if(a==='adv'){const o=orders.find(x=>x.id==v);if(o){const {error}=await sb.from('orders').update({status:o.status+1}).eq('id',o.id);if(error)toast('Güncellenemedi');await fetchOrders()}}
+  else if(a==='paid'){const {error}=await sb.from('orders').update({paid:true}).eq('id',v);if(error)toast('Güncellenemedi');await fetchOrders()}
+  else if(a==='serve'){const {error}=await sb.from('orders').update({status:3}).eq('table_id',v).eq('status',2);if(error)toast('Güncellenemedi');await fetchOrders()}
+  else if(a==='qrb'){qrBase=document.getElementById('qb').value.trim().replace(/\/+$/,'');document.activeElement.blur();makeQr();return}
+  render();
+});
+start();
+</script></body></html>
